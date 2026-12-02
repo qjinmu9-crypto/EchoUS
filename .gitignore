@@ -5,8 +5,8 @@
 .tmp/
 __pycache__/
 *.pyc
-models/
-exports/
+/models/
+/exports/
 data/test_audio/
 data/sessions/
 data/mistakes.json
