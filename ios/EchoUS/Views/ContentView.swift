@@ -457,23 +457,32 @@ struct AgentChatView: View {
         }
     }
 
+    private var sessionBinding: Binding<String> {
+        Binding<String>(
+            get: { store.activeSessionId },
+            set: { newId in store.loadSession(id: newId) }
+        )
+    }
+
     private var chatHeader: some View {
         HStack(spacing: 10) {
-            Picker("会话", selection: Binding(
-                get: { store.activeSessionId },
-                set: { store.loadSession(id: $0) }
-            )) {
+            Picker("会话", selection: sessionBinding) {
                 ForEach(store.sessions) { s in
                     Text("\(s.title) (\(s.messageCount))").tag(s.id)
                 }
             }
             .pickerStyle(.menu)
             Spacer()
-            Button("压缩") { store.compactActiveSession() }
-            Button("+ 新") { store.createNewSession() }
-            Button("设置", action: onOpenSettings)
+            Button(action: { store.compactActiveSession() }) {
+                Text("压缩").font(.caption)
+            }
+            Button(action: { store.createNewSession() }) {
+                Text("+ 新").font(.caption)
+            }
+            Button(action: { onOpenSettings() }) {
+                Text("设置").font(.caption)
+            }
         }
-        .font(.caption.weight(.semibold))
         .padding(.horizontal, 16)
         .padding(.top, 8)
     }
