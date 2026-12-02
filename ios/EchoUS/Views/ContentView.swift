@@ -444,6 +444,7 @@ struct ResultAndMistakesView: View {
 }
 
 // MARK: - 4. Agent Chat View
+@MainActor
 struct AgentChatView: View {
     @ObservedObject var store: EchoUSStore
     let onOpenSettings: () -> Void
@@ -457,31 +458,26 @@ struct AgentChatView: View {
         }
     }
 
-    private var sessionBinding: Binding<String> {
-        Binding<String>(
-            get: { store.activeSessionId },
-            set: { newId in store.loadSession(id: newId) }
-        )
-    }
-
     private var chatHeader: some View {
-        HStack(spacing: 10) {
-            Picker("会话", selection: sessionBinding) {
-                ForEach(store.sessions) { s in
-                    Text("\(s.title) (\(s.messageCount))").tag(s.id)
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(store.sessions) { s in
+                        SessionTabPill(
+                            title: s.title,
+                            count: s.messageCount,
+                            isActive: s.id == store.activeSessionId,
+                            onTap: { store.loadSession(id: s.id) }
+                        )
+                    }
                 }
             }
-            .pickerStyle(.menu)
-            Spacer()
-            Button(action: { store.compactActiveSession() }) {
-                Text("压缩").font(.caption)
-            }
-            Button(action: { store.createNewSession() }) {
-                Text("+ 新").font(.caption)
-            }
-            Button(action: { onOpenSettings() }) {
-                Text("设置").font(.caption)
-            }
+            Button("压缩") { store.compactActiveSession() }
+                .font(.caption)
+            Button("+ 新") { store.createNewSession() }
+                .font(.caption)
+            Button("设置") { onOpenSettings() }
+                .font(.caption)
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -520,6 +516,27 @@ struct AgentChatView: View {
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.8), lineWidth: 1))
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
+    }
+}
+
+private struct SessionTabPill: View {
+    let title: String
+    let count: Int
+    let isActive: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            Text("\(title) (\(count))")
+                .font(.caption2.weight(.semibold))
+                .foregroundColor(isActive ? Color.white : Color.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule().fill(isActive ? Color.blue : Color.white.opacity(0.65))
+                )
+        }
+        .buttonStyle(.plain)
     }
 }
 
