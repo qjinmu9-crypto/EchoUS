@@ -603,7 +603,10 @@ struct SettingsView: View {
                     HStack {
                         Text("本地 Core ML 音素模型导入").font(.caption.weight(.semibold)).foregroundColor(.secondary)
                         Spacer()
-                        Text(modelManager.isLoaded ? "已就绪 \(modelManager.modelSizeText)" : "未导入")
+                        if modelManager.isBusy {
+                            ProgressView().scaleEffect(0.75)
+                        }
+                        Text(modelManager.isLoaded ? "已就绪 \(modelManager.modelSizeText)" : (modelManager.isBusy ? "加载中…" : "未导入"))
                             .font(.caption2.bold())
                             .foregroundColor(modelManager.isLoaded ? .green : .orange)
                     }

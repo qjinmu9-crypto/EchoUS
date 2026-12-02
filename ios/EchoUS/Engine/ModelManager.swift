@@ -53,28 +53,64 @@ final class ModelManager: ObservableObject {
     }
 
     func scanModelsFolder() {
-        let dir = modelsDirectory
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let modelsDir = modelsDirectory
         let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
 
-        // Optional custom vocab.json
-        if let vocabURL = items.first(where: { $0.lastPathComponent == "vocab.json" }) {
-            loadVocab(from: vocabURL)
-        } else {
-            loadVocab(from: nil)
+        var foundVocab: URL?
+        var foundCompiled: URL?
+        var foundPackage: URL?
+        var topNames: [String] = []
+
+        if let top = try? fm.contentsOfDirectory(at: modelsDir, includingPropertiesForKeys: nil) {
+            topNames = top.map { $0.lastPathComponent }
         }
 
-        // Prefer already-compiled .mlmodelc, otherwise compile .mlpackage
-        if let compiled = items.first(where: { $0.pathExtension == "mlmodelc" }) {
+        // Recursively scan Documents/Models and Documents root (max depth 3, skip inside .mlmodelc/.mlpackage)
+        func walk(_ dir: URL, depth: Int) {
+            guard depth <= 3,
+                  let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+            for item in entries {
+                let name = item.lastPathComponent
+                let ext = item.pathExtension.lowercased()
+                if name == "vocab.json" && foundVocab == nil {
+                    foundVocab = item
+                    continue
+                }
+                if ext == "mlmodelc" {
+                    if foundCompiled == nil { foundCompiled = item }
+                    continue // do not descend into compiled bundle
+                }
+                if ext == "mlpackage" {
+                    if foundPackage == nil { foundPackage = item }
+                    continue // do not descend into package bundle
+                }
+                let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                if isDir && name != "Sessions" {
+                    walk(item, depth: depth + 1)
+                }
+            }
+        }
+
+        walk(modelsDir, depth: 0)
+        if foundCompiled == nil && foundPackage == nil {
+            walk(docs, depth: 0)
+        }
+
+        loadVocab(from: foundVocab)
+
+        if let compiled = foundCompiled {
             loadCompiledModel(at: compiled)
-        } else if let pkg = items.first(where: { $0.pathExtension == "mlpackage" }) {
+        } else if let pkg = foundPackage {
             compileAndLoadPackage(at: pkg)
         } else {
             DispatchQueue.main.async {
                 self.isLoaded = false
+                self.isBusy = false
                 self.modelName = "未检测到模型"
                 self.modelSizeText = ""
-                self.statusMessage = "未在 EchoUS/Models 中找到 .mlpackage 或 .mlmodelc"
+                let seen = topNames.isEmpty ? "空" : topNames.joined(separator: ", ")
+                self.statusMessage = "未找到 .mlmodelc / .mlpackage（Models 目录当前看到：\(seen)）"
             }
         }
     }
@@ -145,26 +181,40 @@ final class ModelManager: ObservableObject {
     }
 
     private func loadCompiledModel(at url: URL) {
+        DispatchQueue.main.async {
+            self.isBusy = true
+            self.statusMessage = "发现 \(url.lastPathComponent)，正在加载 Core ML（首次约 5–15 秒）…"
+        }
         DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                let cfg = MLModelConfiguration()
-                cfg.computeUnits = .all
-                let model = try MLModel(contentsOf: url, configuration: cfg)
-                let mb = Self.directorySizeMB(url)
-                DispatchQueue.main.async {
-                    self.mlModel = model
-                    self.isLoaded = true
-                    self.isBusy = false
-                    self.modelName = url.lastPathComponent
-                    self.modelSizeText = String(format: "%.1f MB", mb)
-                    self.statusMessage = "🟢 本地 Core ML 模型已就绪"
+            let modes: [(MLComputeUnits, String)] = [
+                (.cpuAndGPU, "CPU+GPU"),
+                (.all, "ANE+GPU+CPU"),
+                (.cpuOnly, "CPU"),
+            ]
+            var lastError: Error?
+            for (units, label) in modes {
+                do {
+                    let cfg = MLModelConfiguration()
+                    cfg.computeUnits = units
+                    let model = try MLModel(contentsOf: url, configuration: cfg)
+                    let mb = Self.directorySizeMB(url)
+                    DispatchQueue.main.async {
+                        self.mlModel = model
+                        self.isLoaded = true
+                        self.isBusy = false
+                        self.modelName = url.lastPathComponent
+                        self.modelSizeText = String(format: "%.1f MB", mb)
+                        self.statusMessage = "🟢 已就绪（\(label) · \(url.lastPathComponent)）"
+                    }
+                    return
+                } catch {
+                    lastError = error
                 }
-            } catch {
-                DispatchQueue.main.async {
-                    self.isBusy = false
-                    self.isLoaded = false
-                    self.statusMessage = "模型加载失败：\(error.localizedDescription)"
-                }
+            }
+            DispatchQueue.main.async {
+                self.isBusy = false
+                self.isLoaded = false
+                self.statusMessage = "模型加载失败：\(lastError?.localizedDescription ?? "未知错误")"
             }
         }
     }
