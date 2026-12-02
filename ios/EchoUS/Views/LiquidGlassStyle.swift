@@ -44,7 +44,7 @@ struct GlassCardModifier: ViewModifier {
         if enabled {
             content
                 .padding(15)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.ultraThinMaterial))
                 .overlay(
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.75), lineWidth: 1)
@@ -53,7 +53,7 @@ struct GlassCardModifier: ViewModifier {
         } else {
             content
                 .padding(15)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Color.white))
                 .overlay(
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .strokeBorder(Color.black.opacity(0.06), lineWidth: 1)

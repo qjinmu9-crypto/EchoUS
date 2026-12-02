@@ -58,7 +58,7 @@ struct ContentView: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(Capsule().fill(.ultraThinMaterial))
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.82), lineWidth: 1))
         .shadow(color: Color.black.opacity(0.12), radius: 18, x: 0, y: 8)
     }
@@ -458,24 +458,20 @@ struct AgentChatView: View {
     }
 
     private var chatHeader: some View {
-        HStack {
-            Menu {
+        HStack(spacing: 10) {
+            Picker("会话", selection: Binding(
+                get: { store.activeSessionId },
+                set: { store.loadSession(id: $0) }
+            )) {
                 ForEach(store.sessions) { s in
-                    Button("\(s.title) (\(s.messageCount))") {
-                        store.loadSession(id: s.id)
-                    }
+                    Text("\(s.title) (\(s.messageCount))").tag(s.id)
                 }
-            } label: {
-                Label("切换会话", systemImage: "bubble.left.and.bubble.right")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
             }
+            .pickerStyle(.menu)
             Spacer()
-            Button("🗜️") { store.compactActiveSession() }
+            Button("压缩") { store.compactActiveSession() }
             Button("+ 新") { store.createNewSession() }
-            Button("🎛") { onOpenSettings() }
+            Button("设置", action: onOpenSettings)
         }
         .font(.caption.weight(.semibold))
         .padding(.horizontal, 16)
@@ -511,7 +507,7 @@ struct AgentChatView: View {
             .disabled(store.isAgentBusy)
         }
         .padding(.trailing, 6)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(Capsule().fill(.ultraThinMaterial))
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.8), lineWidth: 1))
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
