@@ -451,81 +451,109 @@ struct AgentChatView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack {
-                Menu {
-                    ForEach(store.sessions) { s in
-                        Button("\(s.title) (\(s.messageCount))") { store.loadSession(id: s.id) }
-                    }
-                } label: {
-                    Label("切换会话", systemImage: "bubble.left.and.bubble.right")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-                Spacer()
-                Button("🗜️") { store.compactActiveSession() }
-                Button("+ 新") { store.createNewSession() }
-                Button("🎛") { onOpenSettings() }
-            }
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 16).padding(.top, 8)
+            chatHeader
+            chatMessageList
+            chatComposer
+        }
+    }
 
-            ScrollView {
-                LazyVStack(spacing: 10) {
-                    ForEach(store.messages) { m in
-                        HStack {
-                            if m.role == "user" { Spacer(minLength: 40) }
-                            VStack(alignment: .leading, spacing: 4) {
-                                if !m.tools.isEmpty {
-                                    HStack(spacing: 4) {
-                                        ForEach(m.tools) { t in
-                                            Text("🔧 \(t.name)")
-                                                .font(.system(size: 10, design: .monospaced))
-                                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                                .background(Color.blue.opacity(0.12), in: Capsule())
-                                                .foregroundColor(.blue)
-                                        }
-                                    }
-                                }
-                                Text(m.text).font(.subheadline)
-                                if !m.meta.isEmpty {
-                                    Text(m.meta).font(.caption2).foregroundColor(.secondary)
-                                }
-                            }
-                            .padding(12)
-                            .foregroundColor(m.role == "user" ? .white : .primary)
-                            .background(bubbleBackground(isUser: m.role == "user"))
-                            if m.role != "user" { Spacer(minLength: 40) }
+    private var chatHeader: some View {
+        HStack {
+            Menu {
+                ForEach(store.sessions) { s in
+                    Button("\(s.title) (\(s.messageCount))") {
+                        store.loadSession(id: s.id)
+                    }
+                }
+            } label: {
+                Label("切换会话", systemImage: "bubble.left.and.bubble.right")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+            Spacer()
+            Button("🗜️") { store.compactActiveSession() }
+            Button("+ 新") { store.createNewSession() }
+            Button("🎛") { onOpenSettings() }
+        }
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private var chatMessageList: some View {
+        ScrollView {
+            LazyVStack(spacing: 10) {
+                ForEach(store.messages) { m in
+                    ChatMessageRow(message: m)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private var chatComposer: some View {
+        HStack(spacing: 8) {
+            TextField("问 AI 教练（支持 /compact）…", text: $inputText)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+            Button {
+                let q = inputText
+                inputText = ""
+                Task { await store.sendMessage(q) }
+            } label: {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 30))
+                    .foregroundColor(.blue)
+            }
+            .disabled(store.isAgentBusy)
+        }
+        .padding(.trailing, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.8), lineWidth: 1))
+        .padding(.horizontal, 14)
+        .padding(.bottom, 6)
+    }
+}
+
+private struct ChatMessageRow: View {
+    let message: ChatBubble
+
+    private var isUser: Bool { message.role == "user" }
+    private var textColor: Color { isUser ? Color.white : Color.primary }
+
+    var body: some View {
+        HStack {
+            if isUser { Spacer(minLength: 40) }
+            VStack(alignment: .leading, spacing: 4) {
+                if !message.tools.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(message.tools) { t in
+                            Text("🔧 \(t.name)")
+                                .font(.system(size: 10, design: .monospaced))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.blue.opacity(0.12), in: Capsule())
+                                .foregroundColor(.blue)
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-            }
-
-            HStack(spacing: 8) {
-                TextField("问 AI 教练（支持 /compact）…", text: $inputText)
-                    .textFieldStyle(.plain)
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                Button {
-                    let q = inputText
-                    inputText = ""
-                    Task { await store.sendMessage(q) }
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 30))
-                        .foregroundColor(.blue)
+                Text(message.text).font(.subheadline)
+                if !message.meta.isEmpty {
+                    Text(message.meta).font(.caption2).foregroundColor(.secondary)
                 }
-                .disabled(store.isAgentBusy)
             }
-            .padding(.trailing, 6)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.8), lineWidth: 1))
-            .padding(.horizontal, 14).padding(.bottom, 6)
+            .padding(12)
+            .foregroundColor(textColor)
+            .background(bubbleBackground)
+            if !isUser { Spacer(minLength: 40) }
         }
     }
 
     @ViewBuilder
-    private func bubbleBackground(isUser: Bool) -> some View {
+    private var bubbleBackground: some View {
         if isUser {
             RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.blue)
         } else {
