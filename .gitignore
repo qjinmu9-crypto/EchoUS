@@ -1,0 +1,20 @@
+# Python / Local caches & weights
+.venv/
+.uv-cache/
+.hf-cache/
+.tmp/
+__pycache__/
+*.pyc
+models/
+exports/
+data/test_audio/
+data/sessions/
+data/mistakes.json
+data/latest_result.json
+
+# Xcode / iOS build artifacts
+ios/EchoUS.xcodeproj/
+ios/build/
+*.ipa
+*.xcarchive
+.DS_Store

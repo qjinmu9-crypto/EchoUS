@@ -1,0 +1,49 @@
+name: Build iOS App (.ipa)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate EchoUS.xcodeproj
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build Unsigned Release iOS App
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project EchoUS.xcodeproj \
+            -scheme EchoUS \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package EchoUS-unsigned.ipa
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/EchoUS.app Payload/
+          zip -r -9 EchoUS-unsigned.ipa Payload
+          ls -lh EchoUS-unsigned.ipa
+
+      - name: Upload EchoUS-unsigned.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EchoUS-unsigned-ipa
+          path: ios/EchoUS-unsigned.ipa
+          retention-days: 30

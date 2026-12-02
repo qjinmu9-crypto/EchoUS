@@ -1,0 +1,51 @@
+name: Export Core ML Model (Wav2Vec2 Phoneme)
+
+on:
+  workflow_dispatch:
+    inputs:
+      quantize:
+        description: "Quantization mode (int8 recommended ~302MB)"
+        required: true
+        default: "int8"
+        type: choice
+        options:
+          - int8
+          - fp16
+          - int4
+
+jobs:
+  export-coreml:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Core ML export dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "torch==2.7.0" "transformers>=4.45,<5.0" "coremltools>=8.0" huggingface_hub safetensors
+
+      - name: Export Core ML .mlpackage
+        run: |
+          python scripts/export_coreml.py --quantize ${{ inputs.quantize }} --out-dir exports
+
+      - name: Pre-compile .mlmodelc & Zip for iPhone Files Import
+        run: |
+          PKG=$(ls -d exports/*.mlpackage | head -n 1)
+          echo "Compiling $PKG ..."
+          xcrun coremlcompiler compile "$PKG" exports/
+          cd exports
+          zip -r -9 "../Wav2Vec2Phoneme_${{ inputs.quantize }}_iOS.zip" *.mlmodelc vocab.json
+          ls -lh "../Wav2Vec2Phoneme_${{ inputs.quantize }}_iOS.zip"
+
+      - name: Upload Core ML Model Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wav2Vec2Phoneme-${{ inputs.quantize }}-CoreML
+          path: Wav2Vec2Phoneme_${{ inputs.quantize }}_iOS.zip
+          retention-days: 30
