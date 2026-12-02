@@ -235,11 +235,12 @@ struct PracticeView: View {
                     Text(isAssessing ? "本地 Core ML 识别与评分中…" : (recorder.isRecording ? "正在本地收音… 再次点击结束" : "点击开始朗读这一句"))
                         .font(.subheadline.weight(.medium)).foregroundColor(.secondary)
 
+                    let pillColor: Color = modelManager.isLoaded ? .green : .orange
                     Text(modelManager.isLoaded ? "🔒 本地模型就绪：\(modelManager.modelName)" : "⚠️ 请先在「设置」导入 Core ML 模型")
                         .font(.caption)
-                        .foregroundColor(modelManager.isLoaded ? .green : .orange)
+                        .foregroundColor(pillColor)
                         .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background((modelManager.isLoaded ? Color.green : Color.orange).opacity(0.12), in: Capsule())
+                        .background(pillColor.opacity(0.12), in: Capsule())
                 }
                 .frame(maxWidth: .infinity)
                 .liquidGlassCard(enabled: store.liquidGlass)
@@ -493,12 +494,7 @@ struct AgentChatView: View {
                             }
                             .padding(12)
                             .foregroundColor(m.role == "user" ? .white : .primary)
-                            .background(
-                                m.role == "user"
-                                    ? AnyShapeStyle(Color.blue)
-                                    : AnyShapeStyle(.ultraThinMaterial),
-                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            )
+                            .background(bubbleBackground(isUser: m.role == "user"))
                             if m.role != "user" { Spacer(minLength: 40) }
                         }
                     }
@@ -525,6 +521,15 @@ struct AgentChatView: View {
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.8), lineWidth: 1))
             .padding(.horizontal, 14).padding(.bottom, 6)
+        }
+    }
+
+    @ViewBuilder
+    private func bubbleBackground(isUser: Bool) -> some View {
+        if isUser {
+            RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.blue)
+        } else {
+            RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.ultraThinMaterial)
         }
     }
 }
