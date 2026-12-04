@@ -269,29 +269,37 @@ final class TTSManager: NSObject, ObservableObject {
 
     private func fetchCloudTTS(text: String) async throws -> Data {
         let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if config.provider == "qwen_dashscope" {
-            guard let url = URL(string: config.baseURL) else { throw URLError(.badURL) }
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.addValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.addValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-            var inputObj: [String: Any] = ["text": text, "voice": config.voiceName.isEmpty ? "Cherry" : config.voiceName]
-            if let refURL = discoveredRefVoices.first(where: { $0.lastPathComponent == selectedRefVoiceName }),
-               let refData = try? Data(contentsOf: refURL) {
-                inputObj["reference_audio"] = "data:audio/wav;base64,\(refData.base64EncodedString())"
-            }
-            let payload: [String: Any] = ["model": config.model, "input": inputObj]
-            req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-            let (data, _) = try await URLSession.shared.data(for: req)
-            let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            let out = obj?["output"] as? [String: Any]
-            let audio = out?["audio"] as? [String: Any]
-            if let audioURLStr = audio?["url"] as? String, let aURL = URL(string: audioURLStr) {
-                let (wavData, _) = try await URLSession.shared.data(from: aURL)
-                return wavData
-            }
-            if let b64 = audio?["data"] as? String, let raw = Data(base64Encoded: b64) {
-                return raw
+        let isDashScope = config.provider == "qwen_dashscope"
+            || (config.baseURL.contains("dashscope.aliyuncs.com") && !config.baseURL.contains("compatible-mode"))
+        if isDashScope {
+            let voice = config.voiceName.isEmpty ? "Cherry" : config.voiceName
+            let modelsToTry = config.model == "qwen3-tts-flash" ? ["qwen3-tts-flash"] : [config.model, "qwen3-tts-flash"]
+            for m in modelsToTry {
+                guard let url = URL(string: config.baseURL) else { throw URLError(.badURL) }
+                var req = URLRequest(url: url)
+                req.httpMethod = "POST"
+                req.addValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.addValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+                let payload: [String: Any] = [
+                    "model": m,
+                    "input": ["text": text, "voice": voice, "language_type": "English"],
+                    "parameters": ["voice": voice, "language_type": "English"]
+                ]
+                req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
+                    continue
+                }
+                let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                let out = obj?["output"] as? [String: Any]
+                let audio = out?["audio"] as? [String: Any]
+                if let audioURLStr = audio?["url"] as? String, let aURL = URL(string: audioURLStr) {
+                    let (wavData, _) = try await URLSession.shared.data(from: aURL)
+                    return wavData
+                }
+                if let b64 = audio?["data"] as? String, let raw = Data(base64Encoded: b64) {
+                    return raw
+                }
             }
             throw URLError(.cannotParseResponse)
         } else {

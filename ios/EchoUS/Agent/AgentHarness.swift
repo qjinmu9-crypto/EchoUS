@@ -187,6 +187,13 @@ final class EchoUSStore: ObservableObject {
         saveMaterials()
     }
 
+    func resetMaterialProgress(id: String) {
+        guard let idx = materials.firstIndex(where: { $0.id == id }) else { return }
+        materials[idx].sentenceScores = [:]
+        materials[idx].practiceCount = 0
+        saveMaterials()
+    }
+
     func saveAPIConfig() {
         if let data = try? JSONEncoder().encode(apiConfig) {
             UserDefaults.standard.set(data, forKey: "echous_api_cfg")

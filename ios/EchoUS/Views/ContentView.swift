@@ -18,10 +18,25 @@ struct ContentView: View {
                 switch selectedTab {
                 case 0: DraftInputView(store: store, onStartPractice: { selectedTab = 1 }, showToast: showToast)
                 case 1: PracticeView(store: store, modelManager: modelManager, ttsManager: ttsManager, recorder: recorder, onEvaluated: { selectedTab = 2 }, showToast: showToast)
-                case 2: ResultAndMistakesView(store: store, ttsManager: ttsManager, onAskAI: { prompt in
-                    selectedTab = 3
-                    Task { await store.sendMessage(prompt) }
-                }, showToast: showToast)
+                case 2: ResultAndMistakesView(
+                    store: store,
+                    ttsManager: ttsManager,
+                    recorder: recorder,
+                    onAskAI: { prompt in
+                        selectedTab = 3
+                        Task { await store.sendMessage(prompt) }
+                    },
+                    onRetry: { selectedTab = 1 },
+                    onNextSentence: {
+                        if store.currentSentenceIdx + 1 < store.sentences.count {
+                            store.currentSentenceIdx += 1
+                        } else {
+                            showToast("已是本篇最后一句")
+                        }
+                        selectedTab = 1
+                    },
+                    showToast: showToast
+                )
                 case 3: AgentChatView(store: store, onOpenSettings: { selectedTab = 4 })
                 default: SettingsView(store: store, modelManager: modelManager, ttsManager: ttsManager, showToast: showToast)
                 }
@@ -208,6 +223,10 @@ struct DraftInputView: View {
                                 showToast("已载入「\(mat.title)」")
                                 onStartPractice()
                             },
+                            onReset: {
+                                store.resetMaterialProgress(id: mat.id)
+                                showToast("已重置该素材进度")
+                            },
                             onDelete: {
                                 store.deleteMaterial(id: mat.id)
                                 showToast("已移除素材")
@@ -226,7 +245,10 @@ private struct MaterialLibraryCard: View {
     let isActive: Bool
     let liquidGlass: Bool
     let onLoad: () -> Void
+    let onReset: () -> Void
     let onDelete: () -> Void
+
+    @State private var showDetails = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -256,15 +278,39 @@ private struct MaterialLibraryCard: View {
                         .foregroundColor(sc == nil ? .secondary : (sc! >= 85 ? .green : .orange))
                         .background((sc == nil ? Color.gray : (sc! >= 85 ? Color.green : Color.orange)).opacity(0.14), in: Capsule())
                 }
+                Spacer()
+                Button(showDetails ? "收起 ▴" : "详情 ▾") {
+                    withAnimation { showDetails.toggle() }
+                }
+                .font(.caption2.weight(.semibold))
             }
 
-            HStack {
+            if showDetails {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(material.sentences.enumerated()), id: \.offset) { idx, s in
+                        let sc = material.sentenceScores["\(idx)"]
+                        HStack {
+                            Text("\(idx + 1). \(s)").font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                            Spacer()
+                            Text(sc.map { "\($0)分" } ?? "未练")
+                                .font(.caption2.bold())
+                                .foregroundColor(sc == nil ? .secondary : (sc! >= 85 ? .green : .orange))
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            HStack(spacing: 10) {
                 Button(isActive ? "▶ 继续跟读" : "▶ 载入跟读", action: onLoad)
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 12).padding(.vertical, 7)
                     .background(Color.blue, in: RoundedRectangle(cornerRadius: 9))
                     .foregroundColor(.white)
                 Spacer()
+                Button("重置", action: onReset)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
                 Button("删除", action: onDelete)
                     .font(.caption)
                     .foregroundColor(.red)
@@ -426,6 +472,18 @@ struct PracticeView: View {
                     DispatchQueue.main.async {
                         store.latestResult = res
                         store.recordMaterialScore(sentenceIdx: sentIdx, score: res.score)
+                        var seenPatterns = Set<String>()
+                        for w in res.words where w.status == .err {
+                            if let pat = w.pattern, !seenPatterns.contains(pat) {
+                                seenPatterns.insert(pat)
+                                store.addOrUpdateMistake(
+                                    pattern: pat,
+                                    title: w.patternTitle ?? w.note,
+                                    example: w.word,
+                                    source: "auto_assess"
+                                )
+                            }
+                        }
                         isAssessing = false
                         onEvaluated()
                     }
@@ -444,7 +502,10 @@ struct PracticeView: View {
 struct ResultAndMistakesView: View {
     @ObservedObject var store: EchoUSStore
     @ObservedObject var ttsManager: TTSManager
+    @ObservedObject var recorder: AudioRecorder
     let onAskAI: (String) -> Void
+    let onRetry: () -> Void
+    let onNextSentence: () -> Void
     let showToast: (String) -> Void
 
     @State private var subTab: Int = 0
@@ -553,6 +614,27 @@ struct ResultAndMistakesView: View {
                                 .padding(10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Color.white.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+                            }
+
+                            HStack(spacing: 8) {
+                                Button("🔁 重读本句", action: onRetry)
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                    .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                if let recURL = recorder.lastRecordingURL {
+                                    Button("🎙️ 听我读的") {
+                                        ttsManager.playLocalFile(recURL)
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                    .background(Color.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                                    .foregroundColor(.green)
+                                }
+                                Button("下一句 →", action: onNextSentence)
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                    .background(Color.blue, in: RoundedRectangle(cornerRadius: 10))
+                                    .foregroundColor(.white)
                             }
                         }
                         .liquidGlassCard(enabled: store.liquidGlass)
