@@ -182,3 +182,28 @@ struct ContextPermissions: Codable {
     var mistakes: Bool = true
     var settings: Bool = true
 }
+
+struct ReadingMaterial: Identifiable, Codable {
+    let id: String
+    var title: String
+    var category: String
+    var sentences: [String]
+    var sentenceScores: [String: Int]
+    var practiceCount: Int
+
+    var masteredCount: Int {
+        sentences.indices.filter { (sentenceScores["\($0)"] ?? 0) >= 85 }.count
+    }
+
+    var mastery: Int {
+        guard !sentences.isEmpty else { return 0 }
+        let total = sentences.indices.reduce(0) { $0 + (sentenceScores["\($1)"] ?? 0) }
+        return Int(round(Double(total) / Double(sentences.count)))
+    }
+}
+
+struct ArticulatorTarget: Identifiable {
+    let id = UUID()
+    let word: String
+    let arpaPhones: [String]
+}

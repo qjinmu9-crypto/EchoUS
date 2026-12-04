@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @StateObject private var store = EchoUSStore()
     @StateObject private var modelManager = ModelManager()
+    @StateObject private var ttsManager = TTSManager()
     @StateObject private var recorder = AudioRecorder()
 
     @State private var selectedTab: Int = 0
@@ -15,14 +16,14 @@ struct ContentView: View {
 
             Group {
                 switch selectedTab {
-                case 0: DraftInputView(store: store, onStartPractice: { selectedTab = 1 })
-                case 1: PracticeView(store: store, modelManager: modelManager, recorder: recorder, onEvaluated: { selectedTab = 2 }, showToast: showToast)
-                case 2: ResultAndMistakesView(store: store, onAskAI: { prompt in
+                case 0: DraftInputView(store: store, onStartPractice: { selectedTab = 1 }, showToast: showToast)
+                case 1: PracticeView(store: store, modelManager: modelManager, ttsManager: ttsManager, recorder: recorder, onEvaluated: { selectedTab = 2 }, showToast: showToast)
+                case 2: ResultAndMistakesView(store: store, ttsManager: ttsManager, onAskAI: { prompt in
                     selectedTab = 3
                     Task { await store.sendMessage(prompt) }
                 }, showToast: showToast)
                 case 3: AgentChatView(store: store, onOpenSettings: { selectedTab = 4 })
-                default: SettingsView(store: store, modelManager: modelManager, showToast: showToast)
+                default: SettingsView(store: store, modelManager: modelManager, ttsManager: ttsManager, showToast: showToast)
                 }
             }
             .padding(.bottom, 76)
@@ -110,65 +111,109 @@ struct ContentView: View {
     }
 }
 
-// MARK: - 1. Draft Input View
+// MARK: - 1. Draft Input & Reading Material Library View
 struct DraftInputView: View {
     @ObservedObject var store: EchoUSStore
     let onStartPractice: () -> Void
+    let showToast: (String) -> Void
+
+    @State private var subTab: Int = 0
+    @State private var newMaterialTitle: String = ""
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("粘贴定稿").font(.largeTitle.bold())
-                    Text("粘贴经 AI 批改后的定稿文章，自动拆句并离线标音").font(.subheadline).foregroundColor(.secondary)
+                    Text(subTab == 0 ? "粘贴定稿" : "阅读素材库").font(.largeTitle.bold())
+                    Text(subTab == 0 ? "粘贴经 AI 批改后的定稿文章，自动拆句并离线标音" : "按篇管理练习素材，实时追踪每句掌握程度").font(.subheadline).foregroundColor(.secondary)
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("定稿文本").font(.caption.weight(.semibold)).foregroundColor(.secondary)
-                        Spacer()
-                        Text("\(store.sentences.count) 句").font(.caption.weight(.semibold)).foregroundColor(.blue)
-                    }
-                    TextEditor(text: $store.draftText)
-                        .frame(minHeight: 120)
-                        .padding(8)
-                        .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
+                Picker("", selection: $subTab) {
+                    Text("📝 当前定稿").tag(0)
+                    Text("📚 素材库 (\(store.materials.count))").tag(1)
                 }
-                .liquidGlassCard(enabled: store.liquidGlass)
+                .pickerStyle(.segmented)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("已自动分句（点选要练的句子）").font(.caption.weight(.semibold)).foregroundColor(.secondary)
-                    ForEach(Array(store.sentences.enumerated()), id: \.offset) { idx, sent in
-                        Button {
-                            store.currentSentenceIdx = idx
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("句子 \(idx + 1)").font(.caption2.bold()).foregroundColor(.blue)
-                                Text(sent).font(.subheadline).foregroundColor(.primary).multilineTextAlignment(.leading)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12)
-                                    .fill(store.currentSentenceIdx == idx ? Color.white.opacity(0.9) : Color.white.opacity(0.45))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .stroke(store.currentSentenceIdx == idx ? Color.blue : Color.clear, lineWidth: 1.5)
-                                    )
-                            )
+                if subTab == 0 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("定稿文本").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                            Spacer()
+                            Text("\(store.sentences.count) 句").font(.caption.weight(.semibold)).foregroundColor(.blue)
                         }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .liquidGlassCard(enabled: store.liquidGlass)
+                        TextEditor(text: $store.draftText)
+                            .frame(minHeight: 115)
+                            .padding(8)
+                            .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
 
-                Button(action: onStartPractice) {
-                    Text("开始逐句跟读 →")
-                        .font(.headline)
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(Color.blue, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        HStack(spacing: 8) {
+                            TextField("给这篇素材起个标题（可选）", text: $newMaterialTitle)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption)
+                            Button("💾 存入素材库") {
+                                store.saveCurrentDraftAsMaterial(title: newMaterialTitle)
+                                newMaterialTitle = ""
+                                showToast("已存入阅读素材库")
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .background(Color.indigo.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+                            .foregroundColor(.indigo)
+                        }
+                    }
+                    .liquidGlassCard(enabled: store.liquidGlass)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("已自动分句（点选要练的句子）").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                        ForEach(Array(store.sentences.enumerated()), id: \.offset) { idx, sent in
+                            Button {
+                                store.currentSentenceIdx = idx
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("句子 \(idx + 1)").font(.caption2.bold()).foregroundColor(.blue)
+                                    Text(sent).font(.subheadline).foregroundColor(.primary).multilineTextAlignment(.leading)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(store.currentSentenceIdx == idx ? Color.white.opacity(0.9) : Color.white.opacity(0.45))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12)
+                                                .stroke(store.currentSentenceIdx == idx ? Color.blue : Color.clear, lineWidth: 1.5)
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .liquidGlassCard(enabled: store.liquidGlass)
+
+                    Button(action: onStartPractice) {
+                        Text("开始逐句跟读 →")
+                            .font(.headline)
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(Color.blue, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                } else {
+                    ForEach(store.materials) { mat in
+                        MaterialLibraryCard(
+                            material: mat,
+                            isActive: store.activeMaterialId == mat.id,
+                            liquidGlass: store.liquidGlass,
+                            onLoad: {
+                                store.loadMaterial(mat)
+                                showToast("已载入「\(mat.title)」")
+                                onStartPractice()
+                            },
+                            onDelete: {
+                                store.deleteMaterial(id: mat.id)
+                                showToast("已移除素材")
+                            }
+                        )
+                    }
                 }
             }
             .padding(16)
@@ -176,15 +221,70 @@ struct DraftInputView: View {
     }
 }
 
+private struct MaterialLibraryCard: View {
+    let material: ReadingMaterial
+    let isActive: Bool
+    let liquidGlass: Bool
+    let onLoad: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(material.title).font(.headline)
+                    Text("\(material.category) · 共 \(material.sentences.count) 句 · 已练 \(material.practiceCount) 次")
+                        .font(.caption2).foregroundColor(.secondary)
+                }
+                Spacer()
+                Text("掌握 \(material.mastery)%")
+                    .font(.caption.bold())
+                    .foregroundColor(material.mastery >= 85 ? .green : .blue)
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background((material.mastery >= 85 ? Color.green : Color.blue).opacity(0.14), in: Capsule())
+            }
+
+            ProgressView(value: Double(material.mastery), total: 100.0)
+                .tint(material.mastery >= 85 ? .green : .blue)
+
+            HStack(spacing: 6) {
+                ForEach(Array(material.sentences.indices), id: \.self) { i in
+                    let sc = material.sentenceScores["\(i)"]
+                    Text(sc.map { "S\(i + 1) \($0)" } ?? "S\(i + 1)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .foregroundColor(sc == nil ? .secondary : (sc! >= 85 ? .green : .orange))
+                        .background((sc == nil ? Color.gray : (sc! >= 85 ? Color.green : Color.orange)).opacity(0.14), in: Capsule())
+                }
+            }
+
+            HStack {
+                Button(isActive ? "▶ 继续跟读" : "▶ 载入跟读", action: onLoad)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(Color.blue, in: RoundedRectangle(cornerRadius: 9))
+                    .foregroundColor(.white)
+                Spacer()
+                Button("删除", action: onDelete)
+                    .font(.caption)
+                    .foregroundColor(.red)
+            }
+        }
+        .liquidGlassCard(enabled: liquidGlass)
+    }
+}
+
 // MARK: - 2. Practice View
 struct PracticeView: View {
     @ObservedObject var store: EchoUSStore
     @ObservedObject var modelManager: ModelManager
+    @ObservedObject var ttsManager: TTSManager
     @ObservedObject var recorder: AudioRecorder
     let onEvaluated: () -> Void
     let showToast: (String) -> Void
 
     @State private var isAssessing = false
+    @State private var artTarget: ArticulatorTarget?
 
     var body: some View {
         ScrollView {
@@ -200,15 +300,58 @@ struct PracticeView: View {
                 }
                 .font(.caption.weight(.semibold))
 
-                // Reading card with local CMUdict IPA
+                // Reading card with clickable word IPA chips (opens animated tongue articulator)
                 let targets = PhonemeEngine.shared.textToTargets(store.currentSentence)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(store.currentSentence)
-                        .font(.title3.weight(.semibold))
-                    if store.showIPA {
-                        Text(targets.map { "/\(PhonemeEngine.shared.teachingIPA(for: $0.primaryPhones))/" }.joined(separator: " "))
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundColor(.secondary)
+                    Text("点击任意单词可查看动态舌位图与音素跟读")
+                        .font(.caption2).foregroundColor(.secondary)
+
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 6)], alignment: .leading, spacing: 6) {
+                        ForEach(targets) { t in
+                            Button {
+                                artTarget = ArticulatorTarget(word: t.word, arpaPhones: t.primaryPhones)
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Text(t.word).font(.subheadline.weight(.semibold)).foregroundColor(.primary)
+                                    if store.showIPA {
+                                        Text("/\(PhonemeEngine.shared.teachingIPA(for: t.primaryPhones))/")
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundColor(.blue)
+                                    }
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 5)
+                                .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("🔊 示范朗读") {
+                            ttsManager.speak(store.currentSentence, slow: false)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 11).padding(.vertical, 6)
+                        .background(Color.blue.opacity(0.14), in: Capsule())
+                        .foregroundColor(.blue)
+
+                        Button("🐢 慢速") {
+                            ttsManager.speak(store.currentSentence, slow: true)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Color.indigo.opacity(0.12), in: Capsule())
+                        .foregroundColor(.indigo)
+
+                        if let recURL = recorder.lastRecordingURL {
+                            Button("🎙️ 听我读的") {
+                                ttsManager.playLocalFile(recURL)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Color.green.opacity(0.14), in: Capsule())
+                            .foregroundColor(.green)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -247,6 +390,9 @@ struct PracticeView: View {
             }
             .padding(16)
         }
+        .sheet(item: $artTarget) { target in
+            ArticulatorSheetView(word: target.word, arpaPhones: target.arpaPhones, ttsManager: ttsManager)
+        }
     }
 
     private func toggleRecording() {
@@ -266,6 +412,7 @@ struct PracticeView: View {
             let text = store.currentSentence
             let mode = store.scoringMode
             let policy = store.flapPolicy
+            let sentIdx = store.currentSentenceIdx
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     let samples = try AudioRecorder.loadFloatSamples(from: url)
@@ -278,6 +425,7 @@ struct PracticeView: View {
                     }
                     DispatchQueue.main.async {
                         store.latestResult = res
+                        store.recordMaterialScore(sentenceIdx: sentIdx, score: res.score)
                         isAssessing = false
                         onEvaluated()
                     }
@@ -295,11 +443,13 @@ struct PracticeView: View {
 // MARK: - 3. Results & Mistake Notebook View
 struct ResultAndMistakesView: View {
     @ObservedObject var store: EchoUSStore
+    @ObservedObject var ttsManager: TTSManager
     let onAskAI: (String) -> Void
     let showToast: (String) -> Void
 
     @State private var subTab: Int = 0
     @State private var selectedWordIdx: Int = 0
+    @State private var artTarget: ArticulatorTarget?
 
     var body: some View {
         ScrollView {
@@ -379,7 +529,14 @@ struct ResultAndMistakesView: View {
                                         }
                                     }
                                     Text(w.note).font(.caption).foregroundColor(.secondary)
-                                    HStack {
+                                    HStack(spacing: 12) {
+                                        Button("👅 舌位动画") {
+                                            let phones = PhonemeEngine.shared.textToTargets(w.word).first?.primaryPhones ?? []
+                                            artTarget = ArticulatorTarget(word: w.word, arpaPhones: phones)
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(.indigo)
+
                                         if let pat = w.pattern {
                                             Button("📌 记入错题本") {
                                                 store.addOrUpdateMistake(pattern: pat, title: w.patternTitle ?? w.note, example: w.word, source: "user")
@@ -430,6 +587,9 @@ struct ResultAndMistakesView: View {
                 }
             }
             .padding(16)
+        }
+        .sheet(item: $artTarget) { target in
+            ArticulatorSheetView(word: target.word, arpaPhones: target.arpaPhones, ttsManager: ttsManager)
         }
     }
 
@@ -584,10 +744,11 @@ private struct ChatMessageRow: View {
     }
 }
 
-// MARK: - 5. Settings View (Model Folder Import + API Fetch Models + Prompt)
+// MARK: - 5. Settings View (Model Folder Import + TTSModels + API Fetch Models + Prompt)
 struct SettingsView: View {
     @ObservedObject var store: EchoUSStore
     @ObservedObject var modelManager: ModelManager
+    @ObservedObject var ttsManager: TTSManager
     let showToast: (String) -> Void
 
     @State private var showFileImporter = false
@@ -601,7 +762,7 @@ struct SettingsView: View {
                 // 1. LOCAL COREML MODEL IMPORT CARD
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("本地 Core ML 音素模型导入").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                        Text("本地 Core ML 音素识别模型").font(.caption.weight(.semibold)).foregroundColor(.secondary)
                         Spacer()
                         if modelManager.isBusy {
                             ProgressView().scaleEffect(0.75)
@@ -615,7 +776,7 @@ struct SettingsView: View {
                         .font(.caption2).foregroundColor(.secondary)
 
                     HStack(spacing: 8) {
-                        Button("📂 导入模型文件") { showFileImporter = true }
+                        Button("📂 导入识别模型") { showFileImporter = true }
                             .font(.caption.weight(.semibold))
                             .frame(maxWidth: .infinity).padding(.vertical, 9)
                             .background(Color.blue, in: RoundedRectangle(cornerRadius: 10))
@@ -640,6 +801,9 @@ struct SettingsView: View {
                         modelManager.importFile(from: first)
                     }
                 }
+
+                // 1.5 LOCAL TTS MODEL & VOICE IMPORT CARD (Mirrors EchoUS/Models -> EchoUS/TTSModels)
+                TTSModelImportCard(ttsManager: ttsManager, liquidGlass: store.liquidGlass, showToast: showToast)
 
                 // 2. CLOUD AI API CONFIG + FETCH MODELS
                 VStack(alignment: .leading, spacing: 9) {
@@ -729,6 +893,119 @@ struct SettingsView: View {
                 .liquidGlassCard(enabled: store.liquidGlass)
             }
             .padding(16)
+        }
+    }
+}
+
+private struct TTSModelImportCard: View {
+    @ObservedObject var ttsManager: TTSManager
+    let liquidGlass: Bool
+    let showToast: (String) -> Void
+
+    @State private var showTTSImporter = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("本地语音模型与 TTS（EchoUS/TTSModels）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.secondary)
+                Spacer()
+                if ttsManager.isBusy {
+                    ProgressView().scaleEffect(0.75)
+                }
+                Text(ttsManager.isLocalModelLoaded ? "已就绪 \(ttsManager.localModelSizeText)" : (ttsManager.isBusy ? "加载中…" : ttsManager.config.mode.title))
+                    .font(.caption2.bold())
+                    .foregroundColor(ttsManager.isLocalModelLoaded ? .green : .blue)
+            }
+
+            Picker("语音引擎", selection: $ttsManager.config.mode) {
+                ForEach(TTSEngineMode.allCases) { m in
+                    Text(m.title).tag(m)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Text(ttsManager.statusMessage)
+                .font(.caption)
+                .foregroundColor(.secondary)
+
+            Text("方式 1：在 iPhone「文件」App → 我的 iPhone → EchoUS → TTSModels 放入语音模型 (.mlmodelc/.mlpackage) 与参考音色 (.wav)，再点扫描。\n方式 2：直接点下方按钮导入。")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+
+            HStack(spacing: 8) {
+                Button("📂 导入语音模型/音色") { showTTSImporter = true }
+                    .font(.caption.weight(.semibold))
+                    .frame(maxWidth: .infinity).padding(.vertical, 9)
+                    .background(Color.indigo, in: RoundedRectangle(cornerRadius: 10))
+                    .foregroundColor(.white)
+
+                Button("🔄 扫描 TTSModels") {
+                    ttsManager.scanTTSFolder()
+                    showToast("已重新扫描 EchoUS/TTSModels")
+                }
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth: .infinity).padding(.vertical, 9)
+                .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+            }
+
+            if !ttsManager.discoveredRefVoices.isEmpty {
+                Picker("参考克隆音色 (.wav)", selection: $ttsManager.selectedRefVoiceName) {
+                    ForEach(ttsManager.discoveredRefVoices, id: \.lastPathComponent) { url in
+                        Text(url.lastPathComponent).tag(url.lastPathComponent)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            if ttsManager.config.mode == .cloudAPI {
+                Picker("TTS API", selection: $ttsManager.config.provider) {
+                    Text("千问 DashScope").tag("qwen_dashscope")
+                    Text("OpenAI 兼容").tag("openai")
+                }
+                .pickerStyle(.segmented)
+
+                TextField("TTS Base URL", text: $ttsManager.config.baseURL)
+                    .textFieldStyle(.roundedBorder)
+                    .autocapitalization(.none)
+                TextField("语音模型 (如 qwen-audio-3.1-tts-flash)", text: $ttsManager.config.model)
+                    .textFieldStyle(.roundedBorder)
+                    .autocapitalization(.none)
+                TextField("默认音色名 (如 Cherry / alloy)", text: $ttsManager.config.voiceName)
+                    .textFieldStyle(.roundedBorder)
+                    .autocapitalization(.none)
+                SecureField("TTS API Key", text: $ttsManager.config.apiKey)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            HStack(spacing: 8) {
+                Button("💾 保存语音配置") {
+                    ttsManager.saveConfig()
+                    showToast("语音配置已保存")
+                }
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth: .infinity).padding(.vertical, 8)
+                .background(Color.blue, in: RoundedRectangle(cornerRadius: 10))
+                .foregroundColor(.white)
+
+                Button("🔊 试听") {
+                    ttsManager.speak("Can you write a better letter to him?", slow: false)
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+        .liquidGlassCard(enabled: liquidGlass)
+        .fileImporter(
+            isPresented: $showTTSImporter,
+            allowedContentTypes: [.item, .folder, .audio],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let first = urls.first {
+                ttsManager.importFile(from: first)
+            }
         }
     }
 }

@@ -17,6 +17,8 @@ final class EchoUSStore: ObservableObject {
 
     @Published var latestResult: AssessmentResult?
     @Published var mistakes: [MistakeItem] = []
+    @Published var materials: [ReadingMaterial] = []
+    @Published var activeMaterialId: String? = "mat_flap_t"
 
     @Published var apiConfig: APIConfig = APIConfig()
     @Published var fetchedModels: [String] = []
@@ -35,6 +37,7 @@ final class EchoUSStore: ObservableObject {
 
     private let docsDir: URL
     private var mistakesURL: URL { docsDir.appendingPathComponent("mistakes.json") }
+    private var materialsURL: URL { docsDir.appendingPathComponent("materials.json") }
     private var sessionsDir: URL {
         let d = docsDir.appendingPathComponent("Sessions", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -85,6 +88,103 @@ final class EchoUSStore: ObservableObject {
         }
         refreshSessionsList()
         loadSession(id: sessions.first?.id ?? "sess_default")
+        loadMaterials()
+    }
+
+    // MARK: - Reading Material Library & Mastery
+    private func loadMaterials() {
+        if let data = try? Data(contentsOf: materialsURL),
+           let loaded = try? JSONDecoder().decode([ReadingMaterial].self, from: data),
+           !loaded.isEmpty {
+            self.materials = loaded
+            if activeMaterialId == nil { activeMaterialId = loaded.first?.id }
+        } else {
+            self.materials = [
+                ReadingMaterial(
+                    id: "mat_flap_t",
+                    title: "美音闪音 Flap-T & 咬舌音精选",
+                    category: "语音专项",
+                    sentences: [
+                        "Can you write a better letter to him?",
+                        "She was able to get some water at the party.",
+                        "I think three people need to go to the store for a cup of coffee."
+                    ],
+                    sentenceScores: [:],
+                    practiceCount: 0
+                ),
+                ReadingMaterial(
+                    id: "mat_daily_tech",
+                    title: "日常沟通与技术表达",
+                    category: "日常/职场",
+                    sentences: [
+                        "I would rather keep the data on my own device for privacy.",
+                        "Let's grab a bottle of water before the meeting starts.",
+                        "Could you tell me whether this version works better?"
+                    ],
+                    sentenceScores: [:],
+                    practiceCount: 0
+                ),
+                ReadingMaterial(
+                    id: "mat_r_vowels",
+                    title: "卷舌音 /ɹ/ /ɝ/ 与长短元音对比",
+                    category: "语音专项",
+                    sentences: [
+                        "The early bird gets the warm coffee on the corner.",
+                        "Leave the cheap sheep near the green hill.",
+                        "He parked his dark car far from the park."
+                    ],
+                    sentenceScores: [:],
+                    practiceCount: 0
+                )
+            ]
+            self.activeMaterialId = self.materials.first?.id
+            saveMaterials()
+        }
+    }
+
+    func saveMaterials() {
+        if let data = try? JSONEncoder().encode(materials) {
+            try? data.write(to: materialsURL, options: .atomic)
+        }
+    }
+
+    func saveCurrentDraftAsMaterial(title: String, category: String = "我的定稿") {
+        let sents = sentences
+        guard !sents.isEmpty else { return }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mat = ReadingMaterial(
+            id: "mat_\(UUID().uuidString.prefix(8))",
+            title: cleanTitle.isEmpty ? String(sents[0].prefix(22)) : cleanTitle,
+            category: category,
+            sentences: sents,
+            sentenceScores: [:],
+            practiceCount: 0
+        )
+        materials.insert(mat, at: 0)
+        activeMaterialId = mat.id
+        saveMaterials()
+    }
+
+    func loadMaterial(_ material: ReadingMaterial) {
+        draftText = material.sentences.joined(separator: "\n")
+        currentSentenceIdx = 0
+        activeMaterialId = material.id
+    }
+
+    func deleteMaterial(id: String) {
+        materials.removeAll { $0.id == id }
+        if activeMaterialId == id { activeMaterialId = materials.first?.id }
+        saveMaterials()
+    }
+
+    func recordMaterialScore(sentenceIdx: Int, score: Int) {
+        guard let mid = activeMaterialId,
+              let idx = materials.firstIndex(where: { $0.id == mid }) else { return }
+        let key = "\(sentenceIdx)"
+        let prev = materials[idx].sentenceScores[key] ?? 0
+        materials[idx].sentenceScores[key] = max(prev, score)
+        materials[idx].practiceCount += 1
+        saveMaterials()
     }
 
     func saveAPIConfig() {
